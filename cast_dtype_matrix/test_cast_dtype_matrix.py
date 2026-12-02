@@ -119,7 +119,7 @@ def _cases():
 
 def _concrete(token, variant):
     if variant is None:
-        return getattr(tl, {"fp8e4m3": "float8e4nv", "fp8e5m2": "float8e5"}.get(token, token))
+        return TOKEN_TL[token]
     return getattr(tl, variant)
 
 
