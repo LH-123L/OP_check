@@ -7,6 +7,15 @@
   1. 编译并用 tl.static_print 打印表达式在编译期推导出的 dtype；
   2. 与 torch 在 fp32 下计算的参考值比较（输入是 fp8 精确可表示的值，期望完全相等）；
   3. 编译失败时打印异常，便于对比升级前后的差异。
+
+triton 3.6.0 | torch 2.13.0+cpu | torch_npu 2.13.0+git3dfbb2e
+device: Ascend950PR_9579
+[a / 2.0] COMPILE/RUN FAILED: CompilationError: at 4:8: def k_div_scalar(a_ptr, out_ptr, N: tl.constexpr):     offs = tl.arange(0, N)     a = tl.load(a_ptr + offs)     r = a / 2.0         ^ AttributeError("'triton._C.libtriton.distributed.ir.DistributedOpBu' object has no attribute 'get_fp8e4nv'")
+a % a        -> dtype fp8e4nv
+[a % a] out.dtype=torch.float32 match=True max|diff|=0
+a(e4m3) / b(e5m2) -> dtype fp16
+[a / b] out.dtype=torch.float32 match=True max|diff|=0
+
 """
 import torch
 import torch_npu  # noqa: F401  注册 npu 设备
