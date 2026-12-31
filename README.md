@@ -288,6 +288,22 @@ trunc_to_float(-0.5) = libdevice.trunc(-0.5) + (+0.0) → +0.0
 PyTorch 2.14–2.16
 返回总览 
 
+TA 负责`__hmf_*` 映射与基础运算（已满足）；`trunc_to_float` 的 −0 问题属于 TA 侧`addf` 行为，需 TA 回复；整数旁路需 Inductor 把`is_floating(x)` 改为`x.dtype.is_floating()` ；post2 默认路径的 −0 丢失仅影响 950 + post2 组合，post3 起已消除
+映射（FP32 floor/ceil/trunc）
+
+- post3 及之后（含 post4）：按架构分派到`__hmf_floor/ceil/trunc_fp32` （`hivm.custom:*_fp32` ），A2/A3/950 一致。
+- post2：仅 950 且设`TRITON_ENABLE_LIBDEVICE_SIMT=1` 才走`__hmf_*` ；默认走 builder 路径（`math.floor/ceil` ，trunc 为`where(x≥0, floor, ceil)` ）。
+2. 基础函数（06.1）
+
+- `__hmf_*` 路径（A2/A3 真机、950 post3、950 post2 SIMT）： 支持 。表内值、±0、整数邻域、次正规数（不冲洗）、±Inf 与社区 FP32 参考逐位一致；NaN 统一规范为 +qNaN(0x7FFFFF)，需在声明中注明。
+- 950 + post2 默认路径：floor(−0.0)、ceil/trunc 的 5 个 −0 用例返回 +0，其余正确。post3 起该路径已不存在。
+3. Inductor helper（06.2）
+
+- `rounding_to_int` 浮点输入：三模式 × int32/int64 全部正确（`.to(int)` 为饱和转换：NaN→0，±Inf→∓INT_MAX/MIN，仅记录）。
+- `trunc_to_float` ：在`__hmf_*` 路径下`trunc(−0.5) + (+0.0)` 仍为 −0.0 ，+0 归一化失效（950/A2 均复现）。 请 TA 确认`arith.addf(-0.0, 0.0)` 的 lowering/硬件加法行为。
+- 整数旁路：PR #203406 原文`if is_floating(x):` 在 TA 上编译失败（Triton 前端把`@jit` 函数的 bool 返回值物化为张量，两支都被追踪，`libdevice.floor(int32)` 被 guard 拒绝）。改为`if x.dtype.is_floating():` 后全部通过，16777217 不经 FP32。 请 Inductor 侧修改条件写法。
+4. 动态 shape 与尾块（06.3） ：n</=/>BLOCK × 三模式，pos/valid/输出/掩码外哨兵全部正确（950、A2 真机）。
+
 
 # 07E8M0 整数解码与目标类型转换
 社区用 uint8 承载 E8M0 缩放因子，再用位运算解码。原生 dtype 与这条等价路径要分别答复。
