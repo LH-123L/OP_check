@@ -62,7 +62,7 @@ tl.split
 PyTorch 2.14–2.16
 返回总览 
 
-01Torch host extension 原生 C++20
+# 01Torch host extension 原生 C++20
 Linux 版 ATen 从 2.14 起要求 C++20。TA 原生构建命令最后仍追加 C++17。
 
 请 TA 回复
@@ -250,7 +250,7 @@ tl.min(row, axis=0)
 PyTorch 2.16 helper 变更
 返回总览 
 
-06CANN libdevice 映射与 FP32 取整 helper
+# 06CANN libdevice 映射与 FP32 取整 helper
 TA 已有三项 FP32 映射。直接调用、转整数和返回浮点的 helper 有不同的结果要求。
 
 请 TA 回复
@@ -289,7 +289,7 @@ PyTorch 2.14–2.16
 返回总览 
 
 
-07E8M0 整数解码与目标类型转换
+# 07E8M0 整数解码与目标类型转换
 社区用 uint8 承载 E8M0 缩放因子，再用位运算解码。原生 dtype 与这条等价路径要分别答复。
 
 请 TA 回复
@@ -328,7 +328,7 @@ PyTorch 2.15–2.16
 
 返回总览 
 
-08atomic_or：relaxed 布尔累积写入
+# 08atomic_or：relaxed 布尔累积写入
 TA 能解析 relaxed，但原子类型检查拒绝 bool 和 8 位目标。普通 int32 路径不能证明支持。
 
 请 TA 回复
@@ -364,7 +364,7 @@ tl.atomic_or(out_ptr + offsets, values, mask, sem='relaxed')
 PyTorch 2.15 递归；2.16 打包
 返回总览 
 
-09 tl.split：递归拆分与 16 位打包
+# 09 tl.split：递归拆分与 16 位打包
 基础 split 有实现。需验证递归拆分与 uint16 位转换、uint32 移位和打包联用时能否逐位还原。
 
 请 TA 回复
@@ -397,6 +397,38 @@ high16 = (left >> 16).to(tl.uint16).to(tl.float16, bitcast=True)
 09.3
 平台与入口	在 A2/A3 和 950 的默认模式运行社区 .to 写法；另测直接 tl.cast，并列出 uint32 左右移、按位或的有效范围。	给出目标 dtype、入口、TA/CANN、IR 和逐字节结果。分清 AST 限制、后端转换和设备差异，不以另一入口失败判定社区路径失败。
 责任边界　Inductor 决定何时融合、拆分、打包及还原通道；TA 负责正确编译已发出的组合。只申请组合验证与明确支持范围，不将此项描述为缺少 tl.split 函数。
+
+## 8. 回复结论（按平台反馈 `.to` 表达式，单列 `tl.cast` 限制）
+
+### 8.1 社区 `.to` 实际表达式：编译与逐字节结果
+
+验证对象为 Inductor 2.13–2.16 实际发射的组合：`x.to(tl.uint16, bitcast=True)` → `tl.split`/`tl.reshape`/`tl.permute` → `low.to(tl.uint32) | (high.to(tl.uint32) << 16)` → 递归 `tl.split` → `part.to(tl.uint16).to(dtype, bitcast=True)` / `(part >> 16).to(tl.uint16).to(dtype, bitcast=True)`。TA 适配层 IR：位转换为 `arith.bitcast`，`.to(tl.uint32)` 为 `arith.extui`，`<<`/`|`/`>>` 为 `arith.shli`/`ori`/`shrui`，`.to(tl.uint16)` 为 `arith.trunci`，`tt.split` 为 stride 2 的 `tensor.extract_slice`；post2 与 main-dev 一致。
+
+| 平台 | 环境 | 编译 | 逐字节结果 |
+|---|---|---|---|
+| 950 | Ascend950PR_9579，TA 3.6.0.post2，CANN 9.2.0，torch_npu 2.10.0.post7 | 360 个 kernel 全部编译通过 | **377/377 一致**：2.13 helper、2.15 递归拆分、2.16 打包与非打包路径，rank 2/3，factor 2/4/8/32/64，循环/常驻布局，有无尾块，int16/uint16/fp16/bf16/fp32；定值 `3C00 8000 7E01 BC00 \| 8000 3C00` → `0x80003C00 0xBC007E01 0x3C008000` 命中 |
+| A2 | Ascend910B4，TA 3.6.0.post4，CANN 9.2.5，torch_npu 2.10.0.post7 | 360 个 kernel 全部编译通过，无编译错误 | **247/377 一致，130 不一致**。一致：2.13 helper 15/15、2.15 递归拆分 180/180、2.16 非打包 fp32 36/36、factor=2 16/16。不一致：2.16 打包路径 int16/uint16/fp16/bf16 × factor 4/8/32/64 × 两种布局 × rank 2/3 × 尾块 128/128，加定值检查 2 例 |
+| A3 | Ascend910_9391，无真机 | 编译期（`triton.compile` 指定 arch）：post2 160/160 通过，main-dev `.to` 128/128 通过 | 待真机运行 `split_pack_verify_a3.py` |
+
+A2 不一致的根因：打包步骤 `low.to(tl.uint32)` 的零扩展（`arith.extui`）在 A2 上表现为符号扩展，`low` bit15 置位时打包字高 16 位被填成 1，还原后高半字为 `0xFFFF`；TA 侧 IR 正确，缺陷在 A2 lowering（bishengir）。影响 PyTorch 2.16 Inductor 在 A2 上所有 factor>2 且 dtype 为 16 位的 nested-reduction 拆分。候选临时绕过：`(v.to(tl.int32) & 0xFFFF)` 代替 `v.to(tl.uint32)`，待 A2 上 `split_pack_isolate_a2.py` 的 K0/K0c/W0 确认。
+
+### 8.2 直接 `tl.cast` 的限制（单列）
+
+- 限制发生在 **AST 入口层的 dtype guard**，按函数名 `triton.language.cast` 匹配；`x.to()` 解析为 `tensor.to`，没有对应规则，**不经过 guard**。Inductor 发射的是 `.to`，社区路径不受此限制影响。
+- TA 3.6.0.post2 未启用 `cast` 规则：950 上直接 `tl.cast` 182/182 通过，A2/A3 编译期 160/160 通过。
+- post3 及之后（含 A2 验证所用的 post4、main-dev）：A2/A3 的 `cast` unsupported 列表含 uint16/uint32/uint64，直接 `tl.cast(x, tl.uint16)` 被拒绝，报错为 `operator 'cast' does not support dtype 'uint16' (operand #2); supported dtypes on Atlas A2 products/Atlas A3 products: uint8, int8, int16, int32, int64, float16, float32, bfloat16, bool`；A5 只限制 fp64，950 不受影响。A2 上 130 例 `tl.cast` 用例全部是此拒绝，不含 cast 的 52 例通过。
+- 这是入口层的限制，不是后端转换或设备失败：A2/A3 编译期对同一组合的 `.to` 形态全部通过；`lshift`/`rshift`/`or` 规则的黑名单只有浮点类型，uint32 移位与按位或不受限；`supported` 列表缺少 uint16/uint32 不构成拒绝，也不能据此推断设备失败。直接 `tl.cast` 写法在 A2/A3 需改为 `.to()` 或先转到支持的 dtype。
+
+### 8.3 按验收点的结论
+
+1. **09.1 基础与递归拆分**：`tl.split` 要求末维为 2，返回两路并去掉该维，与上游一致。2.13 helper、2.15 递归拆分、两种布局、rank 2/3、factor 2–64、尾块在 A2 与 950 上逐字节一致；末维非 2 在前端 `semantic.split` 被拒绝。A2/950 可回复"支持"，A3 待真机。
+2. **09.2 打包与拆包**：950 可回复"支持"（含 ±0、NaN、Inf、尾块逐字节一致）。A2 不能回复"支持"：2.16 打包路径存在 `extui` 缺陷，需 TA/CANN 修复；修复前 PyTorch 2.16 在 A2 上的 16 位 nested-reduction 拆分结果不可信。
+3. **09.3 平台与入口**：`.to` 在 A2/A3/950 编译全部通过；直接 `tl.cast` 到无符号目标在 A2/A3 被 guard 拒绝属预期行为。建议在支持表文档中补齐 uint32 左右移、按位或的实际有效范围（950 实测可用；A2 编译通过，运行正确性取决于 09.2 修复）。
+
+### 8.4 待办
+
+A3 真机运行 `split_pack_verify_a3.py`；A2 运行 `split_pack_isolate_a2.py --dump-ir` 确认 `extui` 缺陷与绕过；torch 2.16 Inductor 端到端（`test_nested_reduction_lanes.py`）在 A2/950 上复测；缺陷单附 A2 结果、规律与 IR。
+
 
 源码定位 · 12 处
 回填说明与源码基线
