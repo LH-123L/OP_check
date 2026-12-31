@@ -60,7 +60,8 @@ tl.split
 
 实现修复
 PyTorch 2.14–2.16
-返回总览 ↑
+返回总览 
+
 01Torch host extension 原生 C++20
 Linux 版 ATen 从 2.14 起要求 C++20。TA 原生构建命令最后仍追加 C++17。
 
@@ -96,7 +97,8 @@ c++ npu_utils.cpp -DUSE_TORCH_NPU … -std=c++20 … -std=c++17 -shared …
 实现修复
 PyTorch 2.16
 返回总览 ↑
-02noinline：保留用户 JIT helper 的调用边界
+
+02 noinline：保留用户 JIT helper 的调用边界
 TA 接收 noinline=True 并写入 TTIR，但 Ascend 转换会告警并继续内联。
 
 请 TA 回复
@@ -132,7 +134,9 @@ True 与默认值	对同一指针／标量 helper 分别设置 True、False 和�
 源码定位 · 7 处
 实现修复
 PyTorch 2.14–2.16
-返回总览 ↑
+返回总览 
+
+
 03enable_fp_fusion：控制隐式乘加融合
 TA 文档明确该字段仅用于兼容，不控制融合。已有显式 tl.fma 也不能替代开关。
 
@@ -168,7 +172,8 @@ FP32 一次舍入：round32(a * b + c) = -2**-46
 源码定位 · 9 处
 条件能力
 PyTorch 2.14 sum；2.15 起 prod
-返回总览 ↑
+返回总览 
+
 04ReductionOrdering.INNER_TREE：严格归约顺序
 TA 有普通归约，缺少指定块内归约树的枚举、参数和对应 IR 表达。
 
@@ -204,7 +209,8 @@ FP32 示例：[1e20, 1, -1e20, 1]
 源码定位 · 8 处
 语义与组合验收
 PyTorch 2.14–2.16
-返回总览 ↑
+返回总览 
+
 05minimum / maximum：NaN 传播与正负零
 逐元素 tl.minimum / maximum 接受 propagate_nan；归约 tl.min / max 没有这个形参。
 
@@ -242,7 +248,8 @@ tl.min(row, axis=0)
 源码定位 · 11 处
 语义与组合验收
 PyTorch 2.16 helper 变更
-返回总览 ↑
+返回总览 
+
 06CANN libdevice 映射与 FP32 取整 helper
 TA 已有三项 FP32 映射。直接调用、转整数和返回浮点的 helper 有不同的结果要求。
 
@@ -279,7 +286,9 @@ trunc_to_float(-0.5) = libdevice.trunc(-0.5) + (+0.0) → +0.0
 源码定位 · 10 处
 语义与组合验收
 PyTorch 2.14–2.16
-返回总览 ↑
+返回总览 
+
+
 07E8M0 整数解码与目标类型转换
 社区用 uint8 承载 E8M0 缩放因子，再用位运算解码。原生 dtype 与这条等价路径要分别答复。
 
@@ -316,7 +325,9 @@ FP32 位型	先测示例 8 个编码，再枚举全部 256 个字节。分开存
 源码定位 · 10 处
 条件能力
 PyTorch 2.15–2.16
-返回总览 ↑
+
+返回总览 
+
 08atomic_or：relaxed 布尔累积写入
 TA 能解析 relaxed，但原子类型检查拒绝 bool 和 8 位目标。普通 int32 路径不能证明支持。
 
@@ -351,8 +362,9 @@ tl.atomic_or(out_ptr + offsets, values, mask, sem='relaxed')
 源码定位 · 8 处
 语义与组合验收
 PyTorch 2.15 递归；2.16 打包
-返回总览 ↑
-09tl.split：递归拆分与 16 位打包
+返回总览 
+
+09 tl.split：递归拆分与 16 位打包
 基础 split 有实现。需验证递归拆分与 uint16 位转换、uint32 移位和打包联用时能否逐位还原。
 
 请 TA 回复
